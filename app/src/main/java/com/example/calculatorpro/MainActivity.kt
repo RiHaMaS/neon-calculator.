@@ -1,6 +1,7 @@
 package com.example.calculatorpro
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -12,6 +13,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.DecimalFormat
+import java.util.Locale
 import kotlin.math.*
 
 private val Bg = Color(0xFF101114)
@@ -34,33 +39,62 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val HISTORY_PREFS = "calculator_preferences"
+private const val HISTORY_KEY = "calculation_history"
+
+private fun loadHistory(context: Context): List<Pair<String, String>> = try {
+    val raw = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE).getString(HISTORY_KEY, "[]") ?: "[]"
+    val array = JSONArray(raw)
+    (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        val savedExpression = item.optString("expression")
+        val savedResult = item.optString("result")
+        if (savedExpression.isNotBlank() && savedResult.isNotBlank()) savedExpression to savedResult else null
+    }.take(50)
+} catch (_: Exception) { emptyList() }
+
+private fun saveHistory(context: Context, history: List<Pair<String, String>>) {
+    val array = JSONArray()
+    history.forEach { (savedExpression, savedResult) ->
+        array.put(JSONObject().put("expression", savedExpression).put("result", savedResult))
+    }
+    context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(HISTORY_KEY, array.toString()).apply()
+}
+
 @Composable
 fun CalculatorApp() {
+    val context = LocalContext.current
     var expression by remember { mutableStateOf("0") }
     var result by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var history by remember { mutableStateOf(loadHistory(context)) }
+    var justCalculated by remember { mutableStateOf(false) }
+    LaunchedEffect(history) { saveHistory(context, history) }
     var showHistory by remember { mutableStateOf(false) }
     var degrees by remember { mutableStateOf(true) }
 
     fun press(value: String) {
         error = false
         when (value) {
-            "AC" -> { expression = "0"; result = "" }
-            "⌫" -> { expression = if (expression.length <= 1) "0" else expression.dropLast(1); result = "" }
+            "AC" -> { expression = "0"; result = ""; justCalculated = false }
+            "⌫" -> { expression = if (expression.length <= 1) "0" else expression.dropLast(1); result = ""; justCalculated = false }
             "=" -> {
                 try {
                     val answer = ExpressionParser(degrees).parse(expression)
-                    val formatted = DecimalFormat("0.##########").format(answer)
+                    val formatted = DecimalFormat("0.##########", java.text.DecimalFormatSymbols.getInstance(Locale.US)).format(answer)
                     result = formatted
                     history = (listOf(expression to formatted) + history).take(50)
                     expression = formatted
-                } catch (_: Exception) { error = true; result = "Ошибка" }
+                    justCalculated = true
+                } catch (_: Exception) { error = true; result = "Ошибка"; justCalculated = false }
             }
             else -> {
-                expression = if (expression == "0" && value !in listOf(".", "+", "-", "×", "÷", "%", ")")) value
+                val startsNew = justCalculated && value !in listOf("+", "-", "×", "÷", "%", ")", "=")
+                expression = if (startsNew || (expression == "0" && value !in listOf(".", "+", "-", "×", "÷", "%", ")"))) value
                     else expression + value
                 result = ""
+                justCalculated = false
             }
         }
     }
@@ -155,10 +189,17 @@ private class ExpressionParser(private val degrees: Boolean) {
 
     private fun term(): Double {
         var v = unary()
-        while (pos < input.length && input[pos] in "*/%") {
-            val op = input[pos++]
-            val r = unary()
-            v = when (op) { '*' -> v * r; '/' -> v / r; else -> v % r }
+        while (pos < input.length) {
+            val explicitOperator = input[pos] in "*/%"
+            val implicitMultiplication = input[pos] == '(' || input[pos] == 'p' || input[pos].isLetter()
+            if (!explicitOperator && !implicitMultiplication) break
+            if (implicitMultiplication) {
+                v *= unary()
+            } else {
+                val op = input[pos++]
+                val r = unary()
+                v = when (op) { '*' -> v * r; '/' -> v / r; else -> v % r }
+            }
         }
         return v
     }
