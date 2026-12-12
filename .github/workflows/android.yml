@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -25,10 +25,21 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Calculator-Pro-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: calculator-pro-v1
+          name: Calculator Pro for Android
+          body: |
+            Calculator Pro Android debug APK.
+            Download app-debug.apk below and install it on your Android device.
+          files: app/build/outputs/apk/debug/*.apk
+          fail_on_unmatched_files: true
+          make_latest: true
