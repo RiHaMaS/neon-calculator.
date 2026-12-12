@@ -2,6 +2,8 @@ name: Build Android APK
 
 on:
   push:
+    branches: [ "main", "release/**" ]
+  pull_request:
     branches: [ "main" ]
   workflow_dispatch:
 
@@ -24,15 +26,18 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon assembleDebug assembleRelease
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Calculator-Pro-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
       - name: Publish APK to GitHub Releases
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: calculator-pro-v1
